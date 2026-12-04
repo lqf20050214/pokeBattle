@@ -1,0 +1,183 @@
+{
+  "_meta": {
+    "version": 3,
+    "coordinate": "pixel",
+    "reference_size": [
+      1920,
+      1080
+    ],
+    "_note": "rect = [x, y, w, h] 像素坐标, 基于 1920x1080 横屏。首次使用必须重新标定。",
+    "updated_at": "2026-11-25",
+    "last_image": "D:/project/pokemon/pokeBattle/tests/myteam/stats.png"
+  },
+  "rois": {
+    "battle_start": {
+      "label": "准备阶段·单打/双打",
+      "rect": [
+        972,
+        21,
+        140,
+        45
+      ],
+      "color": "#ff5c8a",
+      "phase": "v1",
+      "configured": true
+    },
+    "battle_text": {
+      "label": "战斗文本",
+      "rect": [
+        295,
+        789,
+        705,
+        120
+      ],
+      "color": "#4ec9ff",
+      "phase": "v1",
+      "configured": true
+    },
+    "ability_left": {
+      "label": "特性·左侧",
+      "rect": [
+        133,
+        413,
+        278,
+        97
+      ],
+      "color": "#ffd24a",
+      "phase": "v1",
+      "configured": true
+    },
+    "ability_right": {
+      "label": "特性·右侧",
+      "rect": [
+        1551,
+        390,
+        220,
+        94
+      ],
+      "color": "#ffb02e",
+      "phase": "v1",
+      "configured": true
+    },
+    "menu_command": {
+      "label": "菜单·COMMAND 文字",
+      "rect": [
+        1590,
+        115,
+        160,
+        30
+      ],
+      "color": "#c58bff",
+      "phase": "v1",
+      "configured": true
+    },
+    "menu_status": {
+      "label": "菜单·招式说明 按钮",
+      "rect": [
+        1725,
+        460,
+        125,
+        35
+      ],
+      "color": "#7fd1ff",
+      "phase": "v1",
+      "configured": true
+    },
+    "foe_1": {
+      "label": "对方1号·头像框",
+      "rect": [
+        1082,
+        40,
+        375,
+        140
+      ],
+      "color": "#ff8a5c",
+      "phase": "v1",
+      "configured": true
+    },
+    "hp_foe_1": {
+      "label": "对方1号·血量",
+      "rect": [
+        1299,
+        117,
+        158,
+        46
+      ],
+      "color": "#ff5c5c",
+      "phase": "v1",
+      "configured": true
+    },
+    "foe_2": {
+      "label": "对方2号·头像框",
+      "rect": [
+        1470,
+        40,
+        395,
+        140
+      ],
+      "color": "#d85c2f",
+      "phase": "v1",
+      "configured": true
+    },
+    "hp_foe_2": {
+      "label": "对方2号·血量",
+      "rect": [
+        1699,
+        117,
+        166,
+        46
+      ],
+      "color": "#ff5c5c",
+      "phase": "v1",
+      "configured": true
+    },
+    "self_1": {
+      "label": "我方1号·头像框",
+      "rect": [
+        30,
+        908,
+        420,
+        160
+      ],
+      "color": "#5ce07a",
+      "phase": "v1",
+      "configured": true
+    },
+    "hp_self_1": {
+      "label": "我方1号·血量",
+      "rect": [
+        223,
+        1017,
+        218,
+        48
+      ],
+      "color": "#3ad1a0",
+      "phase": "v1",
+      "configured": true
+    },
+    "self_2": {
+      "label": "我方2号·头像框",
+      "rect": [
+        422,
+        908,
+        420,
+        160
+      ],
+      "color": "#2fb85a",
+      "phase": "v1",
+      "configured": true
+    },
+    "hp_self_2": {
+      "label": "我方2号·血量",
+      "rect": [
+        615,
+        1017,
+        218,
+        48
+      ],
+      "color": "#3ad1a0",
+      "phase": "v1",
+      "configured": true
+    }
+  }
+}

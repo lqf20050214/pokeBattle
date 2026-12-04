@@ -1,0 +1,23 @@
+[project]
+name = "pkbattle"
+version = "0.1.0"
+description = "Pokemon battle real-time recognition & decision"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=2.0,<3",
+    "opencv-python-headless>=5.0,<6",
+    "pillow>=10.0",
+    "onnxruntime>=1.17",
+    "rapidocr>=3.0",
+    "mss>=9.0",
+    "mini-racer>=0.12",
+    "pyautogui>=0.9.54",
+    "pyside6-essentials>=6.6",
+]
+
+[project.optional-dependencies]
+win = ["dxcam>=0.0.5", "pywin32>=306"]
+build = ["pyinstaller>=6.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

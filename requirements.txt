@@ -1,0 +1,28 @@
+# ── GUI（唯一界面栈） ──────────────────────────────────────
+# ⚠️ PySide6 官方只提供 64 位 wheel：32 位 Python 装不上（会直接报无匹配版本）
+pyside6-essentials>=6.6
+
+# ── 核心图像栈 ─────────────────────────────────────────────
+numpy>=2.0,<3
+opencv-python-headless>=5.0,<6     # 只装这一个, 不要同时装别的 opencv; 界面走 Qt, 不需要 highgui/contrib
+pillow>=10.0
+
+# ── OCR ───────────────────────────────────────────────────
+onnxruntime>=1.17                 # 直调 PP-OCRv4 rec, 比 RapidOCR API 快约 20 倍
+# 模型与字符表已内置到 src/pkbattle/resources/models/ (10.35 MB)
+#    ch_PP-OCRv4_rec_mobile.onnx + ppocr_keys_v1.txt
+# ⚠️ 不要再依赖 rapidocr 提供模型: 3.x 已换成了 PP-OCRv6 且没有 ppocr_keys_v1.txt
+# rapidocr>=3.0
+
+# ── 伤害计算 ──────────────────────────────────────────────
+mini-racer>=0.12                  # @smogon/calc 的 V8 运行时; 缺了会静默降级成纯 Python 公式
+
+# ── 采集 ───────────────────────────────────────────────────
+mss>=9.0                          # 跨平台默认后端
+pywin32>=306 ; sys_platform == "win32"    # 窗口捕获(GDI BitBlt) 用
+
+# ── 可选(取消注释即可启用) ─────────────────────────────────
+# Windows 上更快的采集后端(DXGI 桌面复制), 装不上不影响运行
+# dxcam>=0.0.5 ; sys_platform == "win32"
+# 下一阶段做自动按键时才需要; Demo 是只读的, 不装也能跑
+# pyautogui>=0.9.54

@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "built_at": "2026-11-08T17:02:03",
+  "pokepilot_source": "D:\\workproject\\pokepilot",
+  "files": {
+    "db.db": {
+      "size": 20406272,
+      "sha256": "b1f97233b68805b2b5526f17319e9710f2d789540e571691dfe4f18b867c5d7a"
+    },
+    "resnet50_feat.onnx": {
+      "size": 93946409,
+      "sha256": "8d1dcb1fd769642fea485b1c698e81ec6dc6301fb2d0db7d465cb97265a91428"
+    },
+    "champions_features.npz": {
+      "size": 4668871,
+      "sha256": "84c24c2b00d4a4540c888a10c408cf2bb9473e0f091a28b025d13c83a1af32cf"
+    },
+    "card_layout.json": {
+      "size": 3633,
+      "sha256": "771b429b1a4891747eaa1a0caf827f065f91d10a48cb512d0cc0c3d1375db002"
+    },
+    "type_effectiveness.json": {
+      "size": 1884,
+      "sha256": "55ed07fc8291de29893616d0a74e9c12d77f7372b51fa2cf189747a21c3bc9db"
+    }
+  },
+  "sprites": {
+    "champions": 395,
+    "champions_shiny": 394
+  },
+  "notes": "resnet50_feat.onnx + champions_features.npz 必须同一次构建生成",
+  "features_rebuilt_at": "2026-12-04T16:08:12",
+  "db_updated_at": "2026-12-03T20:21:42"
+}

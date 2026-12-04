@@ -1,0 +1,84 @@
+# =====================================================================
+# pokeBattle .gitignore
+# 原则：只提交「源码 / 配置 / 文档 / 测试 / 内置资源」，
+#       环境、打包产物、运行日志、本机数据、超大模型一律不入库。
+# =====================================================================
+
+# ---------- Python / 虚拟环境 ----------
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---------- 打包产物（PyInstaller） ----------
+# 保留 build/ 下的构建脚本与 .spec，只忽略中间产物
+build/_work/
+build/*.warn
+build/*.pkg
+build/*.toc
+dist/
+*.exe
+*.dll.tmp
+
+# ---------- 运行期数据（每次跑都会生成） ----------
+logs/
+debug_output/
+debug.log
+*.log
+
+# ---------- 本机数据 / 可重新抓取的缓存 ----------
+# 我的队伍 JSON（用户私有数据）
+data/teams/
+# 使用率原始抓取缓存（tools/fetch_usage.py 可重新抓）
+data/usage_raw/
+tests/*/*.png
+
+# ---------- 目录占位 ----------
+# stage_samples 只保留 .gitkeep，放进去的截图/录像不入库
+stage_samples/*
+!stage_samples/.gitkeep
+
+# ---------- 大文件（>10MB，默认不入库） ----------
+# 下面这些是 tools/build_team_assets.py 从 PokePilot / torch 生成的构建产物：
+#   resnet50_feat.onnx   94 MB  ResNet50 特征提取模型（torch 导出）
+#   db.db                20 MB  PokePilot sqlite 数据库（宝可梦/招式/道具/使用率）
+# 缺失时程序仍可运行，只是「队伍面板 / 对方 6 只识别」相关功能置灰。
+# 需要「克隆即可运行」的完整仓库时改用 Git LFS（见文末），并删掉这两行忽略：
+src/pkbattle/resources/team/resnet50_feat.onnx
+src/pkbattle/resources/team/db.db
+src/pkbattle/resources/team/sprites
+
+# ---------- 编辑器 / 系统杂物 ----------
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- 本地覆盖配置 / 密钥 ----------
+.env
+.env.*
+*.local.json
+
+# =====================================================================
+# 可选：大文件走 Git LFS（二选一）
+#   git lfs install
+#   git lfs track "src/pkbattle/resources/team/resnet50_feat.onnx"
+#   git lfs track "src/pkbattle/resources/team/db.db"
+#   git add .gitattributes
+# 同时把上面「大文件」小节的两行忽略删掉。
+# 注意：GitHub 单文件硬上限 100 MB，超过必须用 LFS。
+# =====================================================================
+

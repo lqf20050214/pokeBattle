@@ -1,0 +1,155 @@
+{
+  "_meta": {
+    "version": 3,
+    "note": "识别节奏 / 阈值。改完保存即生效(热加载, 不用重启)。"
+  },
+  "battle_start": {
+    "_desc": "进程1: 准备阶段识别『单打对战 / 双打对战』。该文字在整个准备阶段常驻, 背景是动画。",
+    "enabled": true,
+    "interval_s": 10,
+    "interval_battle_s": 10,
+    "timeout_s": 90,
+    "confirm_hits_prep": 1,
+    "rearm_misses": 2,
+    "_rearm_note": "连续多少次『看不到准备文字』才重新武装。文字常驻 -> 必须靠文字消失来分对局。",
+    "min_conf": 0.85,
+    "max_lines": 2,
+    "keywords_double": [
+      "双打对战"
+    ],
+    "keywords_single": [
+      "单打对战"
+    ]
+  },
+  "battle_text": {
+    "_desc": "进程2: 战斗文本。整句弹出, 不同文本分别弹出, 两句之间有空白间隔。",
+    "enabled": true,
+    "poll_ms": 66,
+    "clear_ms": 300,
+    "_clear_note": "连续 300ms 看不到文字才算「这句结束」, 之后同一句也能再发",
+    "min_ink_px": 25,
+    "min_line_h": 12,
+    "max_line_h": 80,
+    "_line_h_note": "文字行高度必须落在这个区间。动态背景常把整个 ROI 连成一条 120px 高的大行, 用它排除",
+    "change_ratio": 0.15,
+    "_change_note": "掩码与上次 OCR 时差异小于该比例 -> 画面没变, 不再重复 OCR(计时器/常驻文字只读一次)",
+    "min_conf": 0.6,
+    "_conf_note": "低于此置信度丢弃。实测正句 0.90~0.98, 过渡帧噪声 0.13~0.50",
+    "min_len": 3,
+    "_min_len_note": "短于 3 个字的直接丢。实测 UI 图标会被自信地读成 'B'(0.99) / 'sh'(0.96)",
+    "max_lines": 3,
+    "noise_patterns": [
+      "^.{0,4}\\d{1,2}\\s*[:.．]\\s*\\d{2}.{0,4}$",
+      "^[.…·\\s　]*$"
+    ],
+    "_noise_note": "计时器 06:58 与战斗日志共用左下角同一块区域, 只能靠句式过滤。OCR 常把冒号读成 . 、前后带字母(o06:59 / 06.58qoch), 所以放宽到「短句 + 含 mm:ss」"
+  },
+  "ability": {
+    "_desc": "进程3: 特性发动弹窗（『炽焰咆哮虎的威吓』）。左右两侧各一块 ROI，判据复用战斗文本那套。",
+    "enabled": true,
+    "poll_ms": 200,
+    "clear_ms": 400,
+    "_clear_note": "弹窗停留约 2~3 秒，消失后要能再次触发",
+    "min_ink_px": 40,
+    "min_line_h": 14,
+    "max_line_h": 60,
+    "change_ratio": 0.12,
+    "min_conf": 0.75,
+    "_conf_note": "实测『炽焰咆哮虎的威吓』0.92~0.94；场景高光误读多在 0.1~0.5",
+    "min_len": 3,
+    "max_lines": 3,
+    "require_patterns": [
+      ".+的.+"
+    ],
+    "_require_note": "特性弹窗永远是「XX的YY」；用它挡掉状态面板里的血量数字/开场介绍",
+    "noise_patterns": [
+      "^[.…·\\s　]*$"
+    ]
+  },
+  "phase": {
+    "_desc": "进程4: 对战子阶段。4 个状态框(含头像)都在 = 准备·头像; 菜单里出现 COMMAND 文字 = 准备·菜单; 都不在持续 N 秒 = 对战(动画)。",
+    "enabled": true,
+    "poll_ms": 200,
+    "need_avatars": 4,
+    "prepare_confirm_s": 1.0,
+    "_prepare_note": "4 个框同时在且持续这么久 → 准备阶段(防止动画里 4 只同时掉血时误判)",
+    "battle_after_s": 0.3,
+    "_battle_note": "不足 4 个框持续这么久 → 对战阶段。想更快进战斗识别就调小(代价: 菜单遮挡会误判)",
+    "command_enabled": true,
+    "_command_desc": "菜单右上角的常驻大写 COMMAND(选招式/换人子菜单里才有), 用模板匹配识别, 不需要 OCR。",
+    "command_min_score": 0.6,
+    "_command_score_note": "实测出现时 0.87~1.00, 消失时 0.00~0.09, 0.6 已经非常宽松",
+    "command_hold_s": 1.5,
+    "_command_hold_note": "COMMAND 消失后仍算准备阶段的时长。子菜单切换时它会闪断一两帧, 不兜住会横跳成对战阶段",
+    "hue_min": 0.12,
+    "_hue_min_note": "头部色块目标色调占比阈值。实测显示 0.66~0.83 / 隐藏 0.00~0.22; 菜单压暗时对方框会掉到 0.19~0.29",
+    "head_foe": [
+      0.3,
+      0.12,
+      0.5,
+      0.34
+    ],
+    "head_self": [
+      0.3,
+      0.2,
+      0.45,
+      0.3
+    ],
+    "_head_note": "相对状态框的 (dx, dy, w, h), 取头部色块(避开左边头像)",
+    "hue_foe": [
+      143,
+      175,
+      120,
+      80
+    ],
+    "hue_self": [
+      100,
+      145,
+      100,
+      40
+    ],
+    "_hue_note": "HSV 区间: [H低, H高, S最低, V最低]"
+  },
+  "turn": {
+    "_desc": "进程6: 回合开始。指令菜单里『招式说明』按钮(查看状态 下方)一次模板匹配, 对战动画结束后的第一次出现 = 新回合。",
+    "enabled": true,
+    "poll_ms": 200,
+    "min_score": 0.6,
+    "_score_note": "与 COMMAND 同门槛; 实测本模板正位 1.00, 其它位置最高 0.41",
+    "confirm_ms": 120,
+    "_confirm_note": "连续命中多久才算『出现』。200ms 节拍下一拍即确认",
+    "arm_after_s": 0.8,
+    "arm_absent_ms": 300,
+    "_arm_note": "只有对战动画(BATTLE)持续 arm_after_s、且按钮已消失 arm_absent_ms, 才重新武装; 计数一次后解除武装 -> 招式/换人子菜单里的重复出现不会加",
+    "_dep_note": "依赖 phase.enabled=true, 且至少标定一个状态框/COMMAND; 否则无法区分动画与子菜单, 直接不计数"
+  },
+  "hp": {
+    "_desc": "进程5: 血量变化。对方是百分比, 我方是 当前/最大。只在对战阶段跑。",
+    "enabled": true,
+    "poll_ms": 30,
+    "_poll_note": "轮询间隔。入场动画只有 4 帧(~133ms), 掉血滚动也只有 0.5~0.9 秒 -> 要小到能在动画结束前读到最终值",
+    "priority_max_s": 1.5,
+    "_priority_note": "血量正在读掉血动画时, 文本/特性这一拍先让路(最多让这么久, 秒), 免得饿死",
+    "enter_delay_ms": 50,
+    "_enter_note": "框出现后至少等这么久才读第一口(轮询间隔已经够大时当帧就读)。等的是入场动画, 读到的就是变化**前**的血量",
+    "pre_window_ms": 400,
+    "_pre_note": "第一口不准时的补救窗口: 这段时间内取**最大**的读数当『变化前』(淡入时 100% 可能被读成 10%; 掉血动画里数字只会往下走)",
+    "settle_reads": 2,
+    "settle_ms": 350,
+    "_settle_note": "同一个值要连续 settle_reads 次、且持续 settle_ms 才算稳定。滚动时每一级只停留 33~100ms, 350ms 保证不会把中间值当结果",
+    "min_conf": 0.85,
+    "_conf_note": "实测正读 0.89~1.00; 动画特效被读成数字时只有 0.5~0.7",
+    "max_len": 8,
+    "emit_initial": true,
+    "_emit_initial_note": "某个槽位第一次出现时记一条基线(即使没掉血)。换人之后不一定还会弹血条, 没基线就不知道『从多少变成多少』",
+    "read_name": true,
+    "min_name_conf": 0.8,
+    "_name_note": "名字读不准就不写。实测双方名字 0.87~1.00; 换人时旧名字会作废, 宁可留空也不写错名字"
+  },
+  "status": {
+    "_desc": "预留: 状态框的其它信息(异常状态/能力等级)。本期不用。",
+    "enabled": false,
+    "poll_ms": 150,
+    "delta_ratio": 0.01
+  }
+}

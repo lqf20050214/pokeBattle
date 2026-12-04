@@ -1,0 +1,42 @@
+{
+  "_meta": {
+    "note": "队伍面板 / 对方识别 / 日志词表配置；改完保存即生效（热加载）"
+  },
+  "dir": "data/teams",
+  "current_team_id": "20261204_154022_我的队伍",
+  "_current_team_id_note": "左栏『我方队伍』当前选中的队伍 id；对应 data/teams/<id>.json",
+  "pokepilot_dir": "D:/workproject/pokepilot",
+  "_pokepilot_dir_note": "『导入 PokePilot 队伍…』默认从这里找 data/my_team/*.json；可在界面里改",
+  "opponent": {
+    "auto": true,
+    "_auto_note": "双打选人阶段（battle_start 命中「双打对战」）自动识别对方 6 只",
+    "watch_interval_ms": 500,
+    "watch_timeout_s": 60,
+    "presence_confirm": 2,
+    "_presence_confirm_note": "连续几拍 6 槽都在才截图（防动画闪烁）",
+    "min_valid_slots": 5,
+    "score_max": 0.25,
+    "_score_max_note": "特征余弦距离；实测正确识别 0.10~0.24，>0.25 视为低置信度（UI 标橙 ?）",
+    "max_attempts": 3,
+    "retry_delay_ms": 350,
+    "settle_ms": 300,
+    "_settle_ms_note": "命中后先等一会再截图，避开淡入动画",
+    "debug_capture": true,
+    "_debug_capture_note": "每次识别把每槽『改背景前/后』两张图 + meta.json 写到 debug_dir，用于核对裁剪与抠底",
+    "debug_dir": "debug_output/opponent",
+    "debug_keep": 20,
+    "_debug_keep_note": "只保留最近 N 次识别的调试目录（<=0 表示不清理）"
+  },
+  "lexicon": {
+    "_note": "P3 日志校验参数；本期只预留，不启用",
+    "enabled": false,
+    "usage_pct_min": 1.0,
+    "max_moves": 8,
+    "max_items": 5,
+    "max_abilities": 3
+  },
+  "log": {
+    "validation_sidecar": true,
+    "unknown_tag": "?"
+  }
+}

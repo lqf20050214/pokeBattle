@@ -1,0 +1,299 @@
+{
+  "_meta": {
+    "version": 1,
+    "note": "战斗日志语义模板：一条模板管一类句子，改完保存 0.5s 内热加载，不用重启。",
+    "_fields_note": "text = 可读写法，{名字} 会自动变成非贪婪分组；re = 原生正则（复杂行才用）。emit.kind 决定交给哪个处理器，emit.side 可写 my/opp。",
+    "_how_to_add_note": "新增句式：复制最像的一条，改 id / text / emit 即可；priority 大的先匹配，同优先级按固定字面量长度降序。"
+  },
+  "enabled": true,
+
+  "match": {
+    "strip_timestamp": "^\\[(?P<ts>\\d{1,3}:\\d{2})\\]\\s*",
+    "_strip_timestamp_note": "行首 [mm:ss]，匹配前剥掉，不算正文",
+    "noise_suffix": ["一一"],
+    "_noise_suffix_note": "OCR 尾巴噪声，出现在句末时直接丢弃",
+    "unmarked_side": "my",
+    "_unmarked_side_note": "没有「对手的」前缀的普通句默认算我方（本作日志约定）",
+    "first_trainer_side": "opp",
+    "_first_trainer_side_note": "首次出现的训练家默认算对方（我方用「上吧！」出场）",
+    "pair_window_s": 12,
+    "_pair_window_s_note": "HP 行与「使出了X」配对的时间窗（秒）。生产环境 HP 可能比文本先到",
+    "spread_window_s": 3,
+    "_spread_window_s_note": "范围招式命中两只时，同一招在几秒内允许复用给第二个目标"
+  },
+
+  "names": {
+    "modifiers": ["级别对战大师", "想睡觉的", "不怕人的"],
+    "_modifiers_note": "出现在物种名前、不属于名字的修饰语，解析前剔除",
+    "fuzzy_in_roster": 1,
+    "_fuzzy_in_roster_note": "严格模糊：3 字名允许 1 字差；4 字以上由 fuzzy_wide 决定；2 字名不纠",
+    "fuzzy_wide": 2,
+    "_fuzzy_wide_note": "4 字以上名字允许的最大编辑距离。必须同时满足「首字相同 + 共享字≥长度-1 + 唯一最优」",
+    "trust_nickname": false,
+    "_trust_nickname_note": "队伍里的昵称只作弱别名指向 name_zh，不参与候选竞争（队伍数据本身可能就是错的）",
+    "aliases": {},
+    "_aliases_note": "人工别名：{\"日志里的错字\": \"正确中文名\"}，优先于模糊匹配"
+  },
+
+  "sides": {
+    "seed_trainers": { "萨达哈鲁": "my" },
+    "_seed_trainers_note": "训练家名 → my/opp。日志里第一次出现「XX派出了」时也会自动学习"
+  },
+
+  "templates": [
+    {
+      "id": "turn",
+      "priority": 310,
+      "re": "^第(?P<turn>\\d{1,3})回合$",
+      "emit": { "kind": "turn" },
+      "note": "回合分隔行(第N回合)，由 turn 进程写入 txt；分析时用来按回合切分"
+    },
+    {
+      "id": "hp",
+      "priority": 300,
+      "re": "^(?:\\[血量·(?P<side>我方|对方)(?P<slot>\\d)\\])?\\s*(?P<actor>[^0-9]*?)\\s*(?:(?P<pct_bare>\\d+)%|(?P<cur>\\d+)(?:/(?P<max>\\d+))?\\s*\\((?P<pct>\\d+)%\\))(?:\\s*→\\s*(?:(?P<pct2_bare>\\d+)%|(?P<cur2>\\d+)(?:/(?P<max2>\\d+))?\\s*\\((?P<pct2>\\d+)%\\)))?(?:\\s*\\(推断\\))?$",
+      "emit": { "kind": "hp" },
+      "note": "血量行：我方「27/199 (14%)」，对方「100%」；行尾带（推断）的是倒下补零写回的"
+    },
+    {
+      "id": "attribute",
+      "priority": 290,
+      "re": "^\\[(?:特性/道具|特性|道具)·(?P<side>我方|对方)\\]\\s*(?P<actor>.+?)的(?P<attr>.+?)[!]?$",
+      "emit": { "kind": "attribute" },
+      "note": "特性/道具弹窗。标签只给「归属」，到底算特性还是道具由词典判定；attr 允许含「的」（吃剩的东西）"
+    },
+    {
+      "id": "mega_react",
+      "priority": 280,
+      "re": "^(?P<pre>对手的)?(?P<actor>[^和]+?)的(?P<item>[^和]+?)和(?P<trainer>[^和]+?)的全一环起了反应[!]?$",
+      "emit": { "kind": "mega", "sub": "react" },
+      "note": "X的进化石和Y的全一环起了反应：暴露进化石 + 训练家阵营"
+    },
+    {
+      "id": "mega_evolve",
+      "priority": 270,
+      "re": "^(?P<pre>对手的)?(?P<actor>.+?)超级进化成了(?P<mega>.+?)[!]?$",
+      "emit": { "kind": "mega", "sub": "evolve" },
+      "note": "超级进化：记录形态，按形态特性自动选卡面"
+    },
+    {
+      "id": "send_opp",
+      "priority": 260,
+      "re": "^(?P<trainer>.+?)派出了(?P<species>.+?)[!]?$",
+      "emit": { "kind": "send_out", "side": "opp", "split": "和" },
+      "note": "训练家派出了A和B：一条可能两只，按「和」拆"
+    },
+    {
+      "id": "send_my",
+      "priority": 260,
+      "re": "^上吧[!](?P<species>.+)$",
+      "emit": { "kind": "send_out", "side": "my", "split": "!" },
+      "note": "上吧！A！B！：我方首发"
+    },
+    {
+      "id": "switch_out",
+      "priority": 255,
+      "re": "^(?P<trainer>.+?)换下了(?P<species>.+?)[!]?$",
+      "emit": { "kind": "switch_out" },
+      "note": "训练家换下了X：腾出该槽位"
+    },
+    {
+      "id": "move_opp",
+      "priority": 250,
+      "re": "^对手的(?P<actor>.+?)使出了(?P<move>.+?)[!]?$",
+      "emit": { "kind": "move", "side": "opp" }
+    },
+    {
+      "id": "move_my",
+      "priority": 240,
+      "re": "^(?P<actor>.+?)使出了(?P<move>.+?)[!]?$",
+      "emit": { "kind": "move" }
+    },
+    {
+      "id": "faint",
+      "priority": 230,
+      "re": "^(?P<pre>对手的)?(?P<actor>.+?)倒下了[!]?$",
+      "emit": { "kind": "faint" }
+    },
+    {
+      "id": "effectiveness",
+      "priority": 225,
+      "re": "^对(?P<target>.+?)效果(?P<level>无比绝佳|绝佳|不理想|一般|没有效果)[!]*$",
+      "emit": { "kind": "effectiveness" },
+      "note": "效果绝佳/无比绝佳：挂到最近一次伤害上，供后续 EV 分析"
+    },
+    {
+      "id": "recoil",
+      "priority": 220,
+      "re": "^(?P<pre>对手的)?(?P<actor>.+?)受到了反作用力造成的伤害[!]?$",
+      "emit": { "kind": "recoil" }
+    },
+    {
+      "id": "aura_release",
+      "priority": 215,
+      "re": "^(?P<pre>对手的)?(?P<actor>.+?)正在释放(?P<aura>.+?)[!]?$",
+      "emit": { "kind": "aura" },
+      "note": "特性气场：同时记特性与场况"
+    },
+    {
+      "id": "boost",
+      "priority": 210,
+      "re": "^(?P<pre>对手的)?(?P<actor>.+?)的(?P<stats>[^!]+?)(大幅(?:度)?提高了|大幅(?:度)?降低了|大幅(?:度)?下降了|提高了|降低了|下降了)[!]?$",
+      "emit": { "kind": "boost" },
+      "note": "能力等级变化：提高/降低、大幅提高/大幅降低（±1 / ±2 级）"
+    },
+    {
+      "id": "protect_stance",
+      "priority": 205,
+      "re": "^(?P<pre>对手的)?(?P<actor>.+?)摆出了防守的架势[!]?$",
+      "emit": { "kind": "protect" }
+    },
+    {
+      "id": "protect_block",
+      "priority": 200,
+      "re": "^(?P<pre>对手的)?(?P<actor>.+?)在攻击中守护住了自己[!]?$",
+      "emit": { "kind": "protect" }
+    },
+    {
+      "id": "redirect",
+      "priority": 195,
+      "re": "^(?P<pre>对手的)?(?P<actor>.+?)变得万众瞩目了[!]?$",
+      "emit": { "kind": "redirect" }
+    },
+    {
+      "id": "item_chip",
+      "priority": 190,
+      "re": "^(?P<pre>对手的)?(?P<actor>.+?)的生命被(?P<amount>少量|大幅)?削减了[!]?$",
+      "emit": { "kind": "item_chip" },
+      "note": "生命宝珠反伤文本：没有道具标签时可反推道具"
+    },
+    {
+      "id": "heal",
+      "priority": 185,
+      "re": "^(?P<pre>对手的)?(?P<actor>.+?)的HP(?:完全)?恢复了[!]?$",
+      "emit": { "kind": "heal" }
+    },
+    {
+      "id": "status",
+      "priority": 180,
+      "re": "^(?P<pre>对手的)?(?P<actor>.+?)陷入了(?P<status>.+?)状态[!]?$",
+      "emit": { "kind": "status" }
+    },
+    {
+      "id": "damage_plain",
+      "priority": 175,
+      "re": "^(?P<pre>对手的)?(?P<actor>.+?)受到了(?P<value>\\d+)点伤害[!]?$",
+      "emit": { "kind": "damage" }
+    },
+    {
+      "id": "end_surrender",
+      "priority": 170,
+      "re": "^有一方选择了投降[.。]?$",
+      "emit": { "kind": "end", "result": "surrender" }
+    },
+    {
+      "id": "end_result",
+      "priority": 165,
+      "re": "^(?P<result>战胜了|输给了)(?P<trainer>.+?)[!]?$",
+      "emit": { "kind": "end" }
+    },
+    {
+      "id": "header",
+      "priority": 160,
+      "re": "^#\\s*(?P<date>\\d{4}-\\d{2}-\\d{2})\\s+(?P<time>\\d{2}:\\d{2}:\\d{2})\\s*(?P<mode>.+)?$",
+      "emit": { "kind": "header" },
+      "note": "文件首行：# 时间 模式"
+    }
+  ],
+
+  "effects": {
+    "_note": "场况词表：特性 → 场地/气场；固定句式 → 天气/顺风/空间。结束句式（xxx停止了/复原了）会立刻清掉该场况，另一个结束标识是回合数减到 0（见 report.EFFECT_TURNS）",
+    "abilities": {
+      "精神制造者": { "terrain": "psychic" },
+      "电气制造者": { "terrain": "electric" },
+      "青草制造者": { "terrain": "grassy" },
+      "薄雾制造者": { "terrain": "misty" },
+      "妖精气场": { "aura": "fairy" },
+      "暗黑气场": { "aura": "dark" },
+      "气场破坏": { "aura_break": true },
+      "日照": { "weather": "sun" },
+      "降雨": { "weather": "rain" },
+      "扬沙": { "weather": "sand" },
+      "降雪": { "weather": "snow" }
+    },
+    "terrain_moves": {
+      "精神场地": "psychic",
+      "电气场地": "electric",
+      "青草场地": "grassy",
+      "薄雾场地": "misty"
+    },
+    "_terrain_moves_note": "招式开的场地：命中后覆盖旧场地（场地同时只有一种）",
+    "phrases": [
+      { "text": "从对手身后吹起了顺风!", "kind": "tailwind", "side": "opp" },
+      { "text": "从我方身后吹起了顺风!", "kind": "tailwind", "side": "my" },
+      { "text": "{actor}的顺风停止了!", "kind": "tailwind_end" },
+      { "text": "脚下传来了奇妙的感觉!", "kind": "terrain", "resolve": "last_ability" },
+      { "text": "日照变强了!", "kind": "weather", "value": "sun" },
+      { "text": "阳光变得强烈了!", "kind": "weather", "value": "sun" },
+      { "text": "开始下雨了!", "kind": "weather", "value": "rain" },
+      { "text": "下起了大雨!", "kind": "weather", "value": "rain" },
+      { "text": "下起了雨!", "kind": "weather", "value": "rain" },
+      { "text": "沙尘暴出现了!", "kind": "weather", "value": "sand" },
+      { "text": "沙暴出现了!", "kind": "weather", "value": "sand" },
+      { "text": "开始下雪了!", "kind": "weather", "value": "snow" },
+      { "text": "下起了雪!", "kind": "weather", "value": "snow" },
+      { "text": "冰雹开始下了!", "kind": "weather", "value": "hail" },
+      { "text": "日照变弱了!", "kind": "weather_end" },
+      { "text": "雨停了!", "kind": "weather_end" },
+      { "text": "沙尘暴停止了!", "kind": "weather_end" },
+      { "text": "雪停了!", "kind": "weather_end" },
+      { "text": "冰雹停止了!", "kind": "weather_end" },
+      { "text": "时空扭曲了!", "kind": "room", "value": "trick_room" },
+      { "text": "扭曲了时空!", "kind": "room", "value": "trick_room" },
+      { "text": "{actor}时空扭曲了!", "kind": "room", "value": "trick_room" },
+      { "text": "{actor}扭曲了时空!", "kind": "room", "value": "trick_room" },
+      { "text": "扭曲的时空复原了!", "kind": "room_end", "value": "trick_room" },
+      { "text": "时空复原了!", "kind": "room_end", "value": "trick_room" }
+    ]
+  },
+
+  "inferences": {
+    "life_orb_chip": {
+      "enabled": true,
+      "item": "生命宝珠",
+      "conf": 0.7,
+      "_note": "出现「生命被少量削减」且没有道具标签时，反推生命宝珠"
+    },
+    "mega_form_ability": {
+      "enabled": true,
+      "conf": 0.9,
+      "_note": "日志确认超级进化后，把该形态的固定特性一并写入（属确定性信息）"
+    },
+    "faint_zero_hp": {
+      "enabled": true,
+      "_note": "出现「X倒下了」但没读到 0% 那一帧（掉血动画太快）→ 补最后一段归零：hp_log 追加 0%、最后一条伤害合并成 x%→0%、txt 补一行带（推断）标记"
+    }
+  },
+
+  "writeback": {
+    "enabled": true,
+    "opponent_only": true,
+    "_opponent_only_note": "只回写对方队伍；我方队伍是用户真实数据，不覆盖",
+    "max_moves": 10,
+    "_max_moves_note": "对方卡片最多保留 10 个技能（前 4 个直接可见，其余滚轮）"
+  },
+
+  "ui": {
+    "inline_in_debug": true,
+    "_inline_in_debug_note": "调试逐条时在原始行下方插入 ↳ 分析行",
+    "result_window": true,
+    "_result_window_note": "设置菜单「分析结果…」是否可用"
+  },
+
+  "persist": {
+    "enabled": true,
+    "dir": "logs/analysis",
+    "min_interval_s": 2.0,
+    "_note": "分析快照落盘：<日志文件名>_analysis.json"
+  }
+}

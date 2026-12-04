@@ -1,0 +1,14 @@
+{
+  "templates": [
+    { "id": "move",   "re": "^(?P<actor>.+?)使出了?(?P<move>[^！!。]+)[！!。]?$", "emit": { "kind": "move" } },
+    { "id": "damage", "re": "^(?P<target>.+?)受到(?:了)?(?P<value>\\d+)点伤害[！!]?$", "emit": { "kind": "damage" } },
+    { "id": "heal",   "re": "^(?P<target>.+?)的HP完全恢复了[！!]?$", "emit": { "kind": "heal" } },
+    { "id": "faint",  "re": "^(?P<target>.+?)失去了战斗能力[！!]?$", "emit": { "kind": "faint" } },
+    { "id": "switch", "re": "^(?:对方)?换上了(?P<actor>.+?)[！!]?$", "emit": { "kind": "switch" } },
+    { "id": "wild",   "re": "^(?:野生的|出现了)(?P<actor>.+?)[！!]?$", "emit": { "kind": "switch" } },
+    { "id": "item",   "re": "^(?P<actor>.+?)使用了(?P<item>.+?)[！!]?$", "emit": { "kind": "item" } },
+    { "id": "ability","re": "^(?P<actor>.+?)的(?P<ability>.+?)发动了[！!]?$", "emit": { "kind": "ability" } },
+    { "id": "status", "re": "^(?P<target>.+?)陷入了(?P<status>.+?)状态[！!]?$", "emit": { "kind": "status" } },
+    { "id": "levelup","re": "^(?P<target>.+?)的等级上升了[！!]?$", "emit": { "kind": "text" } }
+  ]
+}

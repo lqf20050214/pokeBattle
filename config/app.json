@@ -1,0 +1,102 @@
+{
+  "_meta": {
+    "version": 2,
+    "capture": "USB 摄像头 / HDMI 采集卡 / OBS 虚拟摄像头 —— 三者都走 cv2.VideoCapture(index)",
+    "note": "改完保存即生效, 无需重启程序"
+  },
+
+  "camera": {
+    "probe_range": [0, 9],
+    "prefer_api": "dshow",
+    "_prefer_api_note": "Windows 下用 DirectShow 探测更快; 失败自动回退默认后端",
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "fourcc": "MJPG",
+    "_fourcc_note": "很多 USB 摄像头/采集卡只有 MJPG 才能跑 1080p30, YUY2 会被降到 5~10fps"
+  },
+
+  "preview": {
+    "max_fps": 30,
+    "max_width": 1600,
+    "_max_width_note": "预览区最大宽度(16:9 画布的宽)。卡的是画布本身而不是内部图片, 否则会留黑边",
+    "draw_rois": false,
+    "_draw_rois_note": "主预览是否叠加识别框。默认关闭: 平时只看画面; 排错时改 true 保存即可(热加载)",
+    "letterbox": true
+  },
+
+  "ui": {
+    "theme": "light",
+    "_theme_note": "预留项: 目前用系统默认浅色主题, 暂未实现切换",
+    "font_family": "Microsoft YaHei",
+    "font_size": 10,
+    "log_font_size": 11,
+    "log_max_lines": 5000,
+    "log_auto_scroll": true,
+    "_bottom_splits_note": "视频下方三栏宽度占比默认写在 src/pkbattle/ui/app.py 的 DEFAULT_BOTTOM_SPLITS; 想临时覆盖再取消下面一行的注释即可(写了就会盖掉代码里的默认值)"
+  },
+  "calc": {
+    "_note": "伤害引擎: @smogon/calc 内嵌 V8 (mini-racer), 与 pokePilot 同一套。field 留空 = 无天气/无场地; 后续接 UI 前先在这里写死",
+    "field": {
+      "doubles": true,
+      "weather": "",
+      "_weather_note": "留空 / sun / rain / sand / snow / hail / wind (也可写中文)",
+      "terrain": "",
+      "_terrain_note": "留空 / electric / grassy / misty / psychic (也可写中文)",
+      "fairy_aura": false,
+      "dark_aura": false,
+      "aura_break": false,
+      "sword_of_ruin": false,
+      "beads_of_ruin": false,
+      "tablets_of_ruin": false,
+      "vessel_of_ruin": false,
+      "my_reflect": false,
+      "my_light_screen": false,
+      "my_aurora_veil": false,
+      "my_friend_guard": false,
+      "opp_reflect": false,
+      "opp_light_screen": false,
+      "opp_aurora_veil": false,
+      "opp_friend_guard": false,
+      "my_boosts": {},
+      "opp_boosts": {}
+    }
+  },
+
+  "log": {
+    "dir": "logs",
+    "test_dir": "logs/test",
+    "_test_dir_note": "『测试视频』跑出来的 txt 单独放这里, 不污染正式对局记录",
+    "file_prefix": "battle",
+    "include_header": true,
+    "_include_header_note": "txt 首行写 '# 时间 模式'; 设 false 则纯文本",
+    "with_timestamp": true,
+    "_with_timestamp_note": "每行前加 [mm:ss]? 默认纯文本, 方便直接喂给分析工具",
+    "flush_every_line": true,
+    "_flush_note": "每行立即落盘, 防止崩溃丢记录"
+  },
+
+  "test": {
+    "video_exts": ["mp4", "mkv", "avi", "mov", "flv", "ts", "wmv", "m4v", "webm"],
+    "_video_exts_note": "『测试视频…』文件对话框里列出的扩展名",
+    "realtime": true,
+    "_realtime_note": "按视频时间轴节拍播放(与真机一致)。设 false 则不限速, 仅供诊断"
+  },
+
+  "safety": {
+    "aspect_tolerance": 0.02,
+    "_aspect_note": "实际画面宽高比与 rois.json 的 reference_size 偏差超过 2% -> 界面顶部黄条警告『ROI 可能偏移』"
+  },
+
+  "debug": {
+    "_note": "调试/正式模式总开关。debug = 调试模式: 识别过程把中间产物落盘, 便于核对; release = 正式模式: 一律不落盘",
+    "mode": "debug",
+    "_mode_note": "可选 debug / release。改完保存即生效(热加载), 无需重启",
+    "dir": "debug_output/myteam",
+    "_dir_note": "相对路径以工程根目录为基准; 每次识别在其下开一个『年月日_时分秒_来源』子目录",
+    "save_icons": true,
+    "_save_icons_note": "是否保存卡片内截出的头像/属性图标(含头像去背景后的图)",
+    "save_numbers": true,
+    "_save_numbers_note": "是否保存能力值/加点的数字框截图(文件名带 OCR 读到的值)"
+  }
+}

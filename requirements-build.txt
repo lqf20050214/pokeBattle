@@ -1,0 +1,3 @@
+-r requirements.txt
+# Python 3.14 需要 6.16+
+pyinstaller>=6.16
