@@ -6,6 +6,7 @@ Windows 下用 DirectShow: 打开快, 且能正确设置 MJPG / 分辨率 / 帧�
 ⚠️ 1080p30 必须开 MJPG。很多 USB 摄像头/采集卡在 YUY2 下会被降到 5~10fps。
 """
 import os
+import sys
 import threading
 import time
 
@@ -13,7 +14,22 @@ import cv2
 
 from .imutil import imread_unicode
 
-_BACKEND = getattr(cv2, "CAP_DSHOW", cv2.CAP_ANY)
+def _pick_camera_backend():
+    """按平台选摄像头后端。
+
+    ⚠️ 不能写 getattr(cv2, 'CAP_DSHOW', cv2.CAP_ANY)：CAP_DSHOW 这个常量在
+    macOS/Linux 上同样存在（值 700），只是对应后端无效，getattr 会拿到 700
+    而不是回退到默认，导致探测/打开全部失败。必须显式按平台判断。
+    """
+    if os.name == "nt":
+        return getattr(cv2, "CAP_DSHOW", cv2.CAP_ANY)
+    if sys.platform == "darwin":
+        return getattr(cv2, "CAP_AVFOUNDATION", cv2.CAP_ANY)
+    # Linux: V4L2（若可用），否则默认
+    return getattr(cv2, "CAP_V4L2", cv2.CAP_ANY)
+
+
+_BACKEND = _pick_camera_backend()
 _VIDEO_EXT = (".mp4", ".avi", ".mkv", ".mov", ".flv", ".webm", ".ts", ".m4v")
 
 
