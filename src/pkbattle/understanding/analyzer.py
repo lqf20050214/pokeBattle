@@ -241,10 +241,10 @@ class BattleLogAnalyzer:
         self._last_ability = None
         self._last_ability_ts = ""
 
-        # 回合估计：日志里有「第N回合」就以它为准（见 _on_turn）；没有才按行动轮推。
+        # 回合只认日志里的「第N回合」行（见 _on_turn）。没有回合行时 turn 保持 1：
+        # 以前按「行动次数」猜回合，双打里号令/追加招式/换人都会算一次，误差太大，
+        # 已彻底去掉；代价是这类日志里场况回合数只显示满值（5/5），靠结束句清除。
         self.turn = 1
-        self._turn_explicit = False
-        self._acted = set()
 
     def bind_teams(self, my_team=None, opp_team=None,
                    opp_slots=None, my_slots=None):
@@ -404,6 +404,14 @@ class BattleLogAnalyzer:
             except Exception as exc:      # 单行异常不能打断整局分析
                 facts = [self._fact("error", parsed.side, "",
                                     "处理异常: %s" % exc, parsed.template_id, 0.0)]
+        elif parsed.matched and kind and kind != "text":
+            # 句式命中了、但 kind 没有对应的 _on_xxx 处理器（例如配成 grassy_end）：
+            # 不能静默丢，否则看起来"配了句子但没生效"
+            note = "模板 kind=%s 没有对应处理器" % kind
+            facts = [self._fact("unknown", parsed.side, "", text,
+                                parsed.template_id, 0.0, note)]
+            self.unmatched.append({"line": self.line_no, "ts": ts,
+                                   "text": text, "reason": note})
         if not parsed.matched or kind == "text":
             if text:
                 self.unmatched.append({"line": self.line_no, "ts": ts, "text": text})
@@ -416,6 +424,8 @@ class BattleLogAnalyzer:
         display = [self._fact_text(f) for f in facts if f.kind != "unknown"]
         if not parsed.matched and text:
             display = ["未识别句式（可点「导出」补模板）"]
+        elif not display and facts and facts[0].kind == "unknown":
+            display = ["%s（检查 log_analysis.json 里的 kind）" % facts[0].note]
         return Step(line=self.line_no, raw=raw, ts=ts, kind=kind,
                     template=parsed.template_id, matched=parsed.matched,
                     done=self.done, facts=facts, display=display)
@@ -471,6 +481,11 @@ class BattleLogAnalyzer:
             return "场况 · 顺风结束(%s)" % SIDE_ZH.get(fact.side, "")
         if kind == "terrain":
             return "场况 · %s" % fact.value
+        if kind == "terrain_end":
+            text = "场况 · %s 结束" % fact.value
+            if fact.note and fact.note != "场地结束":
+                text += "（%s）" % fact.note
+            return text
         if kind == "weather":
             return "场况 · 天气 %s" % fact.value
         if kind == "weather_end":
@@ -500,12 +515,6 @@ class BattleLogAnalyzer:
         elif "单打" in mode_text:
             self.mode = "single"
         return [self._fact("header", "", "", mode_text or "-", parsed.template_id)]
-
-    def _on_turn(self, parsed, text, payload):
-        """回合分隔行「第N回合」。"""
-        n = str(parsed.fields.get("turn") or "")
-        return [self._fact("turn", "", ("第%s回合" % n) if n else "", n,
-                           parsed.template_id)]
 
     def _split_species(self, text, sep):
         if not text:
@@ -542,30 +551,6 @@ class BattleLogAnalyzer:
                 slot = empty[0] if empty else 1
             active[slot] = name
 
-    # ---- 回合推进（日志里没有回合标记，只能按行动推） --------------------
-    def _next_turn(self):
-        self.turn += 1
-        self._acted = set()
-
-    def _note_action(self, side, species):
-        """一次行动：同一只再次行动 → 一定进了新回合；全员行动完 → 也进新回合。"""
-        if self._turn_explicit:      # 日志自带回合行，以日志为准
-            return
-        if not species:
-            return
-        if species in self._acted:
-            self._next_turn()
-        self._acted.add(species)
-        names = [v for v in self.active["my"].values() if v]
-        names += [v for v in self.active["opp"].values() if v]
-        if len(names) >= 2 and all(n in self._acted for n in names):
-            self._next_turn()
-
-    def _mark_acted(self, species_list):
-        for name in species_list or []:
-            if name:
-                self._acted.add(name)
-
     def _on_send_out(self, parsed, text, payload):
         fields = parsed.fields
         species_text = fields.get("species") or ""
@@ -577,7 +562,6 @@ class BattleLogAnalyzer:
         else:
             self._trainer_side(trainer, side)
         names = self._split_species(species_text, sep)
-        replaced = bool(self.vacated[side])      # 中途换人 → 本回合已经用掉行动
         resolved = []
         for token in names:
             name, conf = self._resolve_for(side, token)
@@ -586,8 +570,6 @@ class BattleLogAnalyzer:
             resolved.append(name)
             self._mon(side, name, conf)
         self._assign_slots(side, resolved, 0.9)
-        if replaced:
-            self._mark_acted(resolved)
         fact = self._fact("send_out", side, "", "、".join(resolved) or species_text,
                           parsed.template_id, 0.97)
         return [fact]
@@ -703,7 +685,6 @@ class BattleLogAnalyzer:
             _unique_append(state.moves, move_name)
             # 每出现一次「使出了X」记一次使用，供卡片显示 剩余PP/最大PP
             state.move_uses[move_name] = state.move_uses.get(move_name, 0) + 1
-        self._note_action(side, name)
         self._last_move = {"side": side, "actor": name, "move": move_name,
                            "ts": self._ts, "used": False}
         # 生产环境：HP 可能比这一句先到，补配对（同样受时间窗约束）
@@ -1104,6 +1085,14 @@ class BattleLogAnalyzer:
             label = TERRAIN_ZH.get(terrain, terrain)
             return [self._fact("terrain", side, species, label,
                                parsed.template_id, 0.95)]
+        value = parsed.fields.get("value") or ""
+        if value:                   # 句式直判（如「脚下青草如茵！」）
+            self.field["terrain"] = {"value": value, "source": "", "side": "",
+                                     "ts": self._ts, "turn": self.turn,
+                                     "conf": 0.95}
+            return [self._fact("terrain", "", "",
+                               TERRAIN_ZH.get(value, value),
+                               parsed.template_id, 0.95, "句式直判")]
         window = float(self.match_cfg.get("pair_window_s", 12) or 12)
         fresh = bool(self._last_ability) and self._within(
             self._last_ability_ts, self._ts, window)
@@ -1120,6 +1109,30 @@ class BattleLogAnalyzer:
         label = TERRAIN_ZH.get(terrain, terrain or "场地")
         return [self._fact("terrain", side, species, label,
                            parsed.template_id, 0.9 if terrain else 0.5)]
+
+    def _on_terrain_end(self, parsed, text, payload):
+        """「脚下的青草消失不见了！」→ 场地结束。
+
+        结束的另一条标识是回合数减到 0（见 report.EFFECT_TURNS）；
+        文本这条更可靠：收到就立刻清掉，不用等回合数走完。
+        """
+        info = self.field.get("terrain") or {}
+        current = info.get("value") or ""
+        if not current:
+            return []
+        # 结束句自带场地类型：对不上说明记录/OCR 出了偏差。照样清空（HUD 不能残留
+        # 错误场地），但把不一致写进 note，方便查配置或识别问题。
+        value = parsed.fields.get("value") or ""
+        if value and value != current:
+            note = "场地类型不一致：记录=%s / 结束句=%s" % (
+                TERRAIN_ZH.get(current, current), TERRAIN_ZH.get(value, value))
+        else:
+            note = "场地结束"
+        self.field["terrain"] = None
+        label = TERRAIN_ZH.get(current, current)
+        return [self._fact("terrain_end", info.get("side") or "",
+                           info.get("source") or "", label,
+                           parsed.template_id, 0.95, note)]
 
     def _on_weather(self, parsed, text, payload):
         value = parsed.fields.get("value") or ""
@@ -1167,8 +1180,6 @@ class BattleLogAnalyzer:
             value = 0
         if value > 0:
             self.turn = value
-            self._turn_explicit = True
-            self._acted = set()
         return [self._fact("turn", "", "", "第%d回合" % (self.turn or value),
                            parsed.template_id, 1.0)]
 

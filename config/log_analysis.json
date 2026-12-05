@@ -232,7 +232,8 @@
       { "text": "从对手身后吹起了顺风!", "kind": "tailwind", "side": "opp" },
       { "text": "从我方身后吹起了顺风!", "kind": "tailwind", "side": "my" },
       { "text": "{actor}的顺风停止了!", "kind": "tailwind_end" },
-      { "text": "脚下传来了奇妙的感觉!", "kind": "terrain", "resolve": "last_ability" },
+      { "text": "脚下传来了奇妙的感觉!", "kind": "terrain", "value": "psychic" },
+      { "text": "脚下电光飞闪!", "kind": "terrain", "value": "electric" },
       { "text": "日照变强了!", "kind": "weather", "value": "sun" },
       { "text": "阳光变得强烈了!", "kind": "weather", "value": "sun" },
       { "text": "开始下雨了!", "kind": "weather", "value": "rain" },
@@ -248,6 +249,11 @@
       { "text": "沙尘暴停止了!", "kind": "weather_end" },
       { "text": "雪停了!", "kind": "weather_end" },
       { "text": "冰雹停止了!", "kind": "weather_end" },
+      { "text": "脚下青草如茵!", "kind": "terrain", "value": "grassy" },
+      { "text": "脚下的青草消失不见了!", "kind": "terrain_end", "value": "grassy" },
+      { "text": "脚下的奇妙感觉消失了!", "kind": "terrain_end", "value": "psychic" },
+      { "text": "脚下的电气消失不见了!", "kind": "terrain_end", "value": "electric" },
+      { "_note": "★薄雾场地占位（未确认，先不生效，解析器会跳过没有 text 的条目）：开始=脚下雾气缭绕! / 结束=脚下的雾气消失不见了!。确认后照着上面两条补成 kind=terrain 与 kind=terrain_end、value=misty" },
       { "text": "时空扭曲了!", "kind": "room", "value": "trick_room" },
       { "text": "扭曲了时空!", "kind": "room", "value": "trick_room" },
       { "text": "{actor}时空扭曲了!", "kind": "room", "value": "trick_room" },
@@ -285,9 +291,7 @@
 
   "ui": {
     "inline_in_debug": true,
-    "_inline_in_debug_note": "调试逐条时在原始行下方插入 ↳ 分析行",
-    "result_window": true,
-    "_result_window_note": "设置菜单「分析结果…」是否可用"
+    "_inline_in_debug_note": "调试逐条时在原始行下方插入 ↳ 分析行"
   },
 
   "persist": {

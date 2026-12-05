@@ -29,7 +29,8 @@ EFFECT_TURNS = {"tailwind": 4, "room": 5, "terrain": 5, "weather": 5}
 def _effect_window(info, base, turn):
     """场况的回合窗口 → (总回合, 剩余回合)；已经过期返回 None。
 
-    日志里的 `第N回合` 会写进 info["turn"]，这里按真实回合数算。
+    回合只认日志里的 `第N回合` 行（写进 analyzer.turn）。没有回合行的日志 turn
+    恒为 1 → elapsed=0，只显示满值（5/5），不做任何估算；这类局靠结束句清除场况。
     超过基础回合数还没结束（没有结束提示）→ 按 8 回合算；8 回合走完才消失。
     """
     info = info if isinstance(info, dict) else {}

@@ -44,7 +44,8 @@ def _text_to_re(text):
             out.append("(?P<%s>.+?)" % part[1:-1])
         elif part:
             out.append(re.escape(part))
-    return "^" + "".join(out) + "$"
+    # 结尾容忍 OCR 噪声：实测有「脚下传来了奇妙的感觉！—」「…！··」
+    return "^" + "".join(out) + r"[\s!！。.·—…]*$"
 
 
 def _literal_len(rx):

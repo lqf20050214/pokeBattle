@@ -12,26 +12,16 @@ import os
 import time
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPlainTextEdit,
-                               QPushButton, QSizePolicy, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel,
+                               QPlainTextEdit, QPushButton, QSizePolicy,
+                               QVBoxLayout, QWidget)
 
 from ..understanding.analyzer import BattleLogAnalyzer
 from ..understanding.report import (apply_battle_state_to_slots,
                                     apply_to_slots, clear_battle_state,
                                     field_effects, format_report)
 
-AN_TAGS = {
-    "pending": "#9aa0a6",
-    "an": "#4b5563",
-    "an_hp": "#1c6ea4",
-    "an_move": "#1f4f83",
-    "an_ability": "#b4690e",
-    "an_item": "#7b4bb3",
-    "an_field": "#2f7d4f",
-    "an_species": "#0f7b7b",
-    "an_warn": "#b23b3b",
-}
+#: 颜色在 theme.LOG_TAGS（LogView 统一查表）；这里只保留 kind → tag 名
 KIND_TAGS = {
     "hp": "an_hp", "move": "an_move", "ability": "an_ability",
     "item": "an_item", "item_chip": "an_item", "aura": "an_ability",
@@ -58,6 +48,7 @@ class LogAnalysisController:
         self._batch = False
         self._last_save = 0.0
         self._entries = []        # [(text, tag)] 调试视图内容
+        self._current = None      # (entries 下标, 该行原结果 tag)：当前分析行标蓝
         self._build_bar(host_layout)
 
     # ---- 工具条 ----------------------------------------------------------
@@ -71,8 +62,10 @@ class LogAnalysisController:
         self.lbl.setStyleSheet("color:#2f7d4f; font-size:8pt;")
         self.lbl.setWordWrap(True)
         lay.addWidget(self.lbl)
-        row = QHBoxLayout()
-        row.setSpacing(3)
+        # 2×2 网格：右栏只有 ~190px，一行塞四个按钮每个只剩 ~46px（之前实测
+        # 宽度被布局压成 0，按钮"存在但看不见"）。网格两列各 ~90px，文字完整。
+        grid = QGridLayout()
+        grid.setSpacing(3)
         self.btn_next = QPushButton("下一条")
         self.btn_all = QPushButton("全部")
         self.btn_reset = QPushButton("重置")
@@ -81,13 +74,13 @@ class LogAnalysisController:
         self.btn_all.clicked.connect(self.run_all)
         self.btn_reset.clicked.connect(self.reset)
         self.btn_export.clicked.connect(self.export)
-        for b in (self.btn_next, self.btn_all, self.btn_reset, self.btn_export):
+        for i, b in enumerate((self.btn_next, self.btn_all,
+                               self.btn_reset, self.btn_export)):
             # 工具条不能撑宽右侧栏（固定 85:15 比例）
-            b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             b.setMinimumWidth(0)
-            row.addWidget(b)
-        row.addStretch(1)
-        lay.addLayout(row)
+            grid.addWidget(b, i // 2, i % 2)
+        lay.addLayout(grid)
         host_layout.addWidget(self.bar)
         self.bar.hide()
         self._update_buttons()
@@ -150,7 +143,13 @@ class LogAnalysisController:
         self.analyzer = BattleLogAnalyzer(self.app.cfg)
         self.analyzer.reset(log_path=txt_path, mode=self.mode)
         self.analyzer.lines_total = len(lines)
-        self.bind_teams()
+        # 纠错词表优先用同名快照：手动选历史日志时，面板里的队伍可能来自别的局
+        my_team = (snap or {}).get("my_team")
+        opp_team = (snap or {}).get("opp_team")
+        if my_team is not None or opp_team is not None:
+            self.analyzer.bind_teams(my_team=my_team, opp_team=opp_team)
+        else:
+            self.bind_teams()
         self._clear_battle_state()
         self._clear_battle_selection()
         self._paint_pending()
@@ -162,6 +161,7 @@ class LogAnalysisController:
     def _paint_pending(self):
         self._entries = [(line, "pending") for line in self.lines]
         self._line_pos = list(range(len(self.lines)))
+        self._current = None
         self.app.txt.set_entries(self._entries)
 
     def step(self):
@@ -197,6 +197,8 @@ class LogAnalysisController:
         tag = "an_warn" if not result.matched else KIND_TAGS.get(
             result.kind, "an")
         target = self._line_pos[index]
+        # 上一行的蓝色恢复成它自己的分析结果色
+        self._restore_current()
         self._entries[target] = (self._entries[target][0], tag)
         inline = (self.analyzer.ui_cfg or {}).get("inline_in_debug", True)
         if result.display and inline:
@@ -207,7 +209,19 @@ class LogAnalysisController:
             extra = at - target - 1
             for j in range(index + 1, len(self._line_pos)):
                 self._line_pos[j] += extra
-        self.app.txt.set_entries(self._entries, follow=True)
+        # 当前正在分析的这一行标蓝（下次点「下一条」时恢复成结果色）
+        self._entries[target] = (self._entries[target][0], "an_current")
+        self._current = (target, tag)
+        # 跟着「下一条」滚到当前行（滚到文档末尾的话当前行反而看不见）
+        self.app.txt.set_entries(self._entries, focus_index=target)
+
+    def _restore_current(self):
+        if self._current is None:
+            return
+        pos, tag = self._current
+        if 0 <= pos < len(self._entries):
+            self._entries[pos] = (self._entries[pos][0], tag)
+        self._current = None
 
     def reset(self):
         if not self.lines:
@@ -391,7 +405,9 @@ class LogAnalysisController:
         done = (not self.lines) or self.index >= len(self.lines)
         for b in (self.btn_next, self.btn_all):
             b.setEnabled(not done)
-        self.btn_next.setText("下一条 %d/%d" % (self.index, len(self.lines)))
+        # 进度放上方状态行（「0/66 行」），按钮文字保持两个字，窄栏才不会裁切
+        self.btn_next.setText("下一条")
+        self.btn_next.setToolTip("%d/%d 行" % (self.index, len(self.lines)))
 
     def _maybe_save(self):
         persist = self.analyzer.persist_cfg or {}

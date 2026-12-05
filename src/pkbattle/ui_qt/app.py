@@ -47,7 +47,7 @@ from .team_panel import TeamPanel
 from .theme import (DRAG_BG, VIDEO_BOX_BG, apply_theme, font)
 from .video_view import VideoView
 
-TITLE = "pokeBattle"
+TITLE = "宝可记   bilibili@_三山半落青天外_"
 
 # ---- 布局比例（对齐 Tk 版 app.py 常量） ------------------------------------
 MAIN_SPLIT = 0.85          # 主区 : 日志区
@@ -310,6 +310,7 @@ class App(QMainWindow):
 
         # 测试视频模式
         self._testing = False
+        self._analysis_mode = False     # 正在看日志分析（别让设备探测抢状态栏）
         self._test_path = ""
         self._test_lines = 0
         self._session_path = ""
@@ -421,7 +422,7 @@ class App(QMainWindow):
         self.menu = QMenu(self.btn_settings)
         self._build_settings_menu()
         self.btn_settings.setMenu(self.menu)
-        # 三个按钮允许被压缩：否则它们的 sizeHint 会把右栏最小宽度顶到
+        # 按钮允许被压缩：否则它们的 sizeHint 会把右栏最小宽度顶到
         # ~260px，85:15 比例在小窗口/大字号下会被卡成 ~80:20。
         for btn in (self.btn_run, self.btn_source, self.btn_settings):
             btn.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
@@ -554,6 +555,7 @@ class App(QMainWindow):
         m.addSeparator()
         m.addAction("区域配置…", self._open_roi_editor)
         self._act_test = m.addAction("测试视频…", self._start_test)
+        m.addAction("日志分析…", self._open_log_analysis)
         m.addSeparator()
         m.addAction("新对局", self._manual_new_session)
         m.addAction("清空显示", self._clear_display)
@@ -563,9 +565,6 @@ class App(QMainWindow):
         m.addAction("数据管理…", self._open_data_manager)
         self._act_rebuild = m.addAction("重新生成 ResNet50 特征…",
                                         self._rebuild_features)
-        m.addSeparator()
-        m.addAction("分析结果…", lambda: self.log_analysis.open_result())
-        m.addAction("导出分析 JSON", lambda: self.log_analysis.export())
 
     # ---- 全屏 ------------------------------------------------------------
     def _toggle_fullscreen(self):
@@ -607,7 +606,7 @@ class App(QMainWindow):
     # 采集源
     # ==================================================================
     def _probe_cameras(self):
-        if self.src is None and not self._testing:
+        if self.src is None and not self._testing and not self._analysis_mode:
             self._set_state("● 正在探测摄像头…")
         camcfg = self.cfg.app().get("camera") or {}
         rng = camcfg.get("probe_range") or [0, 9]
@@ -639,8 +638,8 @@ class App(QMainWindow):
         if not cams:
             self.cam_menu.addAction("（未探测到设备）").setEnabled(False)
 
-        # ★ 探测是异步的：测试中/已有源时绝不能自动切摄像头
-        if self._testing or self.src is not None:
+        # ★ 探测是异步的：测试中/已有源/正在看日志分析时绝不抢状态栏
+        if self._testing or self.src is not None or self._analysis_mode:
             return
         if not cams:
             self._set_state("● 未找到摄像头")
@@ -730,6 +729,7 @@ class App(QMainWindow):
         if self.worker is not None and self.worker.running:
             self._stop_worker()
             return
+        self._analysis_mode = False
         self._ensure_worker()
 
     def _ensure_worker(self, confirm=True):
@@ -802,6 +802,7 @@ class App(QMainWindow):
         self._stop_capture()
 
         self._testing = True
+        self._analysis_mode = False
         self._test_path = path
         self._test_lines = 0
         self._session_path = ""
@@ -1004,6 +1005,23 @@ class App(QMainWindow):
                 self._warn("队伍快照写入失败: %s" % exc)
             return None
 
+    def _apply_snapshot_teams(self, snap):
+        """把快照里的双方队伍铺到界面（不写回快照文件）。→ 对方识别到几只。
+
+        日志分析 / 载入队伍快照共用：左右卡片、速度轴、伤害矩阵、对决面板都跟着换。
+        """
+        if not snap or (snap.get("my_team") is None
+                        and snap.get("opp_team") is None):
+            return 0
+        self.opp_watcher.stop()
+        self._snap_suspended = True      # 防止回写覆盖历史 sidecar
+        try:
+            if snap.get("my_team") is not None:
+                self._apply_my_team(snap["my_team"])
+            return self._apply_snapshot_opponent(snap)
+        finally:
+            self._snap_suspended = False
+
     def _load_snapshot(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "载入队伍快照", self._log_dir(),
@@ -1022,20 +1040,62 @@ class App(QMainWindow):
                 "这个文件里没有可用的队伍快照:\n%s" % path)
             return
 
-        self.opp_watcher.stop()
-        self._snap_suspended = True
-        try:
-            if snap.get("my_team") is not None:
-                self._apply_my_team(snap["my_team"])
-            n = self._apply_snapshot_opponent(snap)
-        finally:
-            self._snap_suspended = False
+        n = self._apply_snapshot_teams(snap)
 
         self._set_state("● 已载入队伍快照")
         self._warn("已载入 %s\n%s · 对方 %d/6"
                    % (os.path.basename(path), snap.get("source") or "-", n))
         # 同名 .txt 一起铺到日志区，进入逐条分析（没有日志就静默跳过）
         self.log_analysis.load_snapshot(path, snap)
+
+    def _open_log_analysis(self):
+        """选择一份战斗日志整体分析（测试 / 验证用）。
+
+        选 .txt：同名的 .json 队伍快照若存在会一起载入（纠错词表、模式）；
+        选 .json：自动找同名 .txt。载入后直接跑完整份，逐条调试可点工具条「重置」。
+        """
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择战斗日志", self._log_dir(),
+            "战斗日志 (*.txt);;队伍快照 (*.json);;所有文件 (*.*)")
+        if not path:
+            return
+        snap = None
+        if path.lower().endswith(".json"):
+            try:
+                snap = team_snapshot.load(path)
+            except Exception as exc:
+                self._warn("读取队伍快照失败: %s" % exc)
+                return
+            name = (snap or {}).get("log") or ""
+            txt = os.path.join(os.path.dirname(path), name) if name else ""
+            if not txt or not os.path.exists(txt):
+                txt = os.path.splitext(path)[0] + ".txt"
+        else:
+            txt = path
+            sidecar = os.path.splitext(path)[0] + ".json"
+            if os.path.exists(sidecar):
+                try:
+                    snap = team_snapshot.load(sidecar)
+                except Exception:
+                    snap = None
+        has_teams = bool(snap and (snap.get("my_team") is not None
+                                   or snap.get("opp_team") is not None))
+        n = self._apply_snapshot_teams(snap)      # 先铺双方队伍，再铺日志
+        if not self.log_analysis.load_snapshot(txt, snap):
+            self._warn("没有可分析的战斗日志：\n%s" % txt)
+            return
+        # 载入后停在第 0 条：由「下一条」逐行推进（不自动跑完）
+        self._analysis_mode = True
+        name = os.path.basename(txt)
+        if has_teams:
+            my_n = len(getattr(getattr(self, "my_team", None), "roster", []) or [])
+            self._set_state("● 日志分析：%s（%d 行）· 我方 %d / 对方 %d"
+                            % (name, len(self.log_analysis.lines), my_n, n))
+            self._warn("已载入双方队伍；点「下一条」逐行分析，「全部」跑完整份")
+        else:
+            self._set_state("● 日志分析：%s（%d 行）· 仅日志"
+                            % (name, len(self.log_analysis.lines)))
+            self._warn("未找到同名队伍快照，仅分析日志；点「下一条」逐行分析")
 
     def _apply_snapshot_opponent(self, snap):
         team = snap.get("opp_team")

@@ -37,6 +37,18 @@ SIDE_COLORS = {
 LOG_TAGS = {
     "hdr": HDR_COLOR, "ab": AB_COLOR, "hp": HP_COLOR,
     "turn": TURN_COLOR, "bad": BAD_COLOR, None: INK,
+    # 日志分析（调试逐条）：pending = 未分析；an_* = 已分析的结果类型；
+    # an_current = 当前正在分析的这一行（蓝色）
+    "pending": "#9aa0a6",
+    "an": "#4b5563",
+    "an_hp": "#1c6ea4",
+    "an_move": "#1f4f83",
+    "an_ability": "#b4690e",
+    "an_item": "#7b4bb3",
+    "an_field": "#2f7d4f",
+    "an_species": "#0f7b7b",
+    "an_warn": "#b23b3b",
+    "an_current": "#1a73e8",
 }
 
 
