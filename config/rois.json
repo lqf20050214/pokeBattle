@@ -60,14 +60,38 @@
       "configured": true
     },
     "menu_command": {
-      "label": "菜单·COMMAND 文字",
+      "label": "菜单·COMMAND 1",
       "rect": [
-        1590,
-        115,
-        160,
-        30
+        1587,
+        299,
+        162,
+        45
       ],
       "color": "#c58bff",
+      "phase": "v1",
+      "configured": true
+    },
+    "menu_command_2": {
+      "label": "菜单·COMMAND 2",
+      "rect": [
+        1377,
+        49,
+        195,
+        51
+      ],
+      "color": "#b58bff",
+      "phase": "v1",
+      "configured": true
+    },
+    "menu_command_3": {
+      "label": "菜单·COMMAND 3",
+      "rect": [
+        1544,
+        102,
+        217,
+        53
+      ],
+      "color": "#a58bff",
       "phase": "v1",
       "configured": true
     },

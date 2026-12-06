@@ -263,6 +263,9 @@ class AbilityDetector:
 def avatar_visible(frame, rect, kind, cfg):
     """状态框(含头像)是否显示。
 
+    现在只给**血量进程**用: 框出现了才读数字, 消失了就提交/兜底;
+    阶段判定已经改由 COMMAND 决定, 不再看头像。
+
     判据: 框的「头部色块」里目标色调的像素占比。
         对方框 = 洋红 (H 143~175)   我方框 = 蓝紫 (H 100~145)
 
@@ -291,10 +294,10 @@ def avatar_visible(frame, rect, kind, cfg):
 
 
 class CommandDetector:
-    """菜单右上角的常驻大写 `COMMAND`。
+    """菜单里的常驻大写 `COMMAND`。
 
-    它只在「选招式 / 换人」子菜单里出现, 而这两个子菜单**不显示 4 个头像框**,
-    所以单靠头像会把整个菜单当成对战动画 -> 招式选择期间的文本全漏。
+    2026-12 起阶段判定完全靠它: `menu_command` / `menu_command_2` /
+    `menu_command_3` 三块区域, 同时只会有一个出现, 任一命中 = 准备阶段。
 
     为什么用模板匹配而不是 OCR:
         它是一个固定字体、固定大小、固定位置的英文单词, 模板匹配一次不到 0.1ms;
@@ -348,98 +351,165 @@ class CommandDetector:
         return max(0.0, min(1.0, best))
 
 
+# ==========================================================================
+# 换人技能日志(我方急速折返等): 后面的 COMMAND 菜单属于动画阶段
+# ==========================================================================
+_SWITCH_BACK_RE = re.compile(
+    r"^(?P<mon>.+?)要回到(?P<trainer>.+?)的身边了[!！。.\s]*$")
+
+
+def is_switch_back_text(text):
+    """我方换人技能日志?（对方换人不产生玩家菜单，不算）"""
+    t = str(text or "").strip()
+    if not t or t.startswith("对手的"):
+        return False
+    return bool(_SWITCH_BACK_RE.match(t))
+
+
+_SELF_FAINT_RE = re.compile(r"^(?P<mon>.+?)倒下了[!！。.\s]*$")
+
+
+def is_self_faint_text(text):
+    """我方宝可梦倒下? 随后可能弹「选择替换宝可梦」菜单, 也不算新回合。"""
+    t = str(text or "").strip()
+    if not t or t.startswith("对手的"):
+        return False
+    return bool(_SELF_FAINT_RE.match(t))
+
+
+# ==========================================================================
+# 进程 4: 对战子阶段(COMMAND-only)
+# ==========================================================================
 class PhaseDetector:
-    """对战子阶段状态机。
+    """对战子阶段: 三个 COMMAND 区域任一命中 = 准备阶段; 都不命中 = 动画阶段。
 
-    两个信号, 任一成立都算「准备阶段」:
-        1. 4 个状态框(含头像)都在, 持续 prepare_confirm_s
-        2. 菜单右上角的 `COMMAND` 文字在 = 选招式 / 换人子菜单
-           (这两个子菜单**不显示头像框**, 只靠信号 1 会把菜单判成对战动画)
+    2026-12 改版:
+        - 阶段只由 COMMAND 决定, 不再用 4 个状态框/头像做判定;
+        - 三个 COMMAND 区域同时只会有一个出现, 任一命中即可;
+        - 我方换人技能(急速折返等)后的 COMMAND 菜单属于动画阶段(reason=switch),
+          由 worker 的 switch_back 状态机传入 special=True。
 
-    规则(都可配):
-        有 COMMAND 或刚消失不久        → 准备阶段·菜单(命中即生效, 不需要确认期)
-        4 个都在 持续 prepare_confirm_s → 准备阶段·头像
-        不足 4 个 持续 battle_after_s   → 对战阶段
-
-    ★ 为什么「不足 4 个」而不是「一个都没有」: 动画阶段经常同时有 1~2 个框
-      (掉血的宝可梦), 若要求「0 个」才计时, 战斗里几乎永远凑不满 10 秒,
-      文本/血量就全都不会识别了。
-    ★ 方向也要有确认期: 4 个框同时出现也可能只是动画里 4 只都掉血, 所以
-      回到准备阶段也要求持续 prepare_confirm_s, 否则会来回横跳。
-    ★ COMMAND 例外: 子菜单切换时它会闪断一两帧, 所以消失后 command_hold_s 内
-      仍算准备阶段; 反过来命中当帧就切准备阶段, 免得把菜单里的文字漏掉。
+    头像判定 avatar_visible() 仍保留, 但只给血量进程判断「状态框出现了没」用。
     """
 
-    BOXES = (("foe_1", "foe"), ("foe_2", "foe"),
-             ("self_1", "self"), ("self_2", "self"))
+    COMMAND_KEYS = ("menu_command", "menu_command_2", "menu_command_3")
 
     def __init__(self, command=None):
         self.cmd = command if command is not None else CommandDetector()
         self.reset()
 
     def reset(self):
-        self.phase = "PREP"
-        self.reason = "avatars"     # avatars | command | battle
-        self.count = 0
+        self.phase = "BATTLE"
+        self.reason = "battle"      # command | battle | switch
+        self.count = 0              # 兼容旧事件字段, 不再表示头像数
         self.command_score = 0.0
-        self._prep_ms = 0.0
-        self._battle_ms = 0.0
-        self._cmd_ms = 0.0          # COMMAND 消失后还剩多少「算准备阶段」的时间
+        self.command_idx = -1
+        self.command_hit = False
+        self._cmd_ms = 0.0
 
-    def update(self, frame, rects, cfg=None, poll_ms=200, command_rect=None):
+    @property
+    def menu_open(self):
+        """COMMAND 菜单仍算打开(含 command_hold_ms 的闪断兜底)。"""
+        return self._cmd_ms > 0.0
+
+    def match_commands(self, frame, rects, cfg=None):
+        """三个 COMMAND 区域各算一次分, 返回 (hit, best, idx)。"""
+        cfg = cfg or {}
+        thr = float(cfg.get("command_min_score", 0.6))
+        best, idx, hit = 0.0, -1, False
+        for i, rect in enumerate(rects or ()):
+            score = self.cmd.score(frame, rect)
+            if score > best:
+                best, idx = score, i
+            if score >= thr:
+                hit = True
+        self.command_score = best
+        self.command_idx = idx
+        self.command_hit = hit
+        return hit, best, idx
+
+    def update(self, frame=None, cfg=None, poll_ms=200,
+               command_rects=None, special=False, cmd=None):
         """返回 (phase, reason), 与上一次不同才返回; 否则 None。"""
         cfg = cfg or {}
-        vis = 0
-        for key, kind in self.BOXES:
-            item = rects.get(key)
-            if not item:
-                continue
-            rect, k = item
-            if avatar_visible(frame, rect, k, cfg):
-                vis += 1
-        self.count = vis
+        if cmd is None:
+            hit, score, idx = self.match_commands(frame, command_rects, cfg)
+        else:
+            hit, score, idx = cmd
+        self.command_score = float(score)
+        self.command_idx = int(idx)
+        self.command_hit = bool(hit)
 
-        # ---- 信号 2: 菜单里的 COMMAND --------------------------------------
-        score = 0.0
-        if command_rect and self.cmd.ready and cfg.get("command_enabled", True):
-            score = self.cmd.score(frame, command_rect)
-            if score >= float(cfg.get("command_min_score", 0.6)):
-                self._cmd_ms = float(cfg.get("command_hold_s", 1.5)) * 1000.0
-            else:
-                self._cmd_ms = max(0.0, self._cmd_ms - poll_ms)
+        if hit:
+            self._cmd_ms = float(cfg.get("command_hold_ms", 200))
         else:
             self._cmd_ms = max(0.0, self._cmd_ms - poll_ms)
-        self.command_score = score
-        in_menu = self._cmd_ms > 0.0
 
         prev = (self.phase, self.reason)
-        need = int(cfg.get("need_avatars", 4))
-        need = max(1, min(need, len(rects) or need))
-
-        if in_menu:
-            # 菜单: 头像本来就不在, 不需要确认期
-            self.phase = "PREP"
-            self.reason = "command"
-            self._prep_ms = 0.0
-            self._battle_ms = 0.0
-        elif vis >= need:
-            self._prep_ms += poll_ms
-            self._battle_ms = 0.0
-            if self._prep_ms >= float(cfg.get("prepare_confirm_s", 1.0)) * 1000.0:
-                self.phase = "PREP"
-                self.reason = "avatars"
+        if special:
+            self.phase, self.reason = "BATTLE", "switch"
+        elif self._cmd_ms > 0.0:
+            self.phase, self.reason = "PREP", "command"
         else:
-            self._battle_ms += poll_ms
-            self._prep_ms = 0.0
-            if self._battle_ms >= float(cfg.get("battle_after_s", 10.0)) * 1000.0:
-                self.phase = "BATTLE"
-                self.reason = "battle"
-
+            self.phase, self.reason = "BATTLE", "battle"
         return (self.phase, self.reason) if (self.phase, self.reason) != prev else None
 
 
 # ==========================================================================
-# 进程 6: 回合开始
+# 进程 6: 回合开始(COMMAND 触发)
+# ==========================================================================
+class CommandTurnDetector:
+    """回合: 动画(无 COMMAND)结束后的第一次 COMMAND 命中计新回合。
+
+    与 phase 共用同一次 COMMAND 匹配结果, 不额外做模板匹配。
+    特殊换人菜单(special=True)不计, 并解除武装; 之后的动画会重新武装。
+    """
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.turn = 0
+        self.armed = True           # 选完人后的第一次 COMMAND = 第 1 回合
+        self.hit_ms = 0.0
+        self.absent_ms = 0.0
+        self.pending_ms = 0.0
+
+    def update(self, hit, special=False, cfg=None, poll_ms=200, allow=True):
+        """返回新的回合数(命中时) / None / 0(命中但被兜底拦下)。"""
+        cfg = cfg or {}
+        if hit:
+            self.hit_ms += poll_ms
+            self.absent_ms = 0.0
+        else:
+            self.hit_ms = 0.0
+            self.absent_ms += poll_ms
+            self.pending_ms = 0.0
+
+        if special:
+            # 换人技能后的菜单: 明确不计回合; 解除武装, 等后面的动画重新武装
+            self.armed = False
+            self.pending_ms = 0.0
+            return None
+
+        if not hit and self.absent_ms >= float(cfg.get("arm_after_s", 0.8)) * 1000.0:
+            self.armed = True
+
+        if self.armed and hit:
+            self.pending_ms += poll_ms
+            if self.pending_ms >= float(cfg.get("commit_delay_ms", 300)):
+                self.armed = False
+                self.pending_ms = 0.0
+                if not allow:
+                    # 兜底: 上一条日志就是「第N回合」, 不允许连续出现
+                    return 0
+                self.turn += 1
+                return self.turn
+        return None
+
+
+# ==========================================================================
+# 旧的回合触发: 招式说明按钮(trigger=button, 默认已停用)
 # ==========================================================================
 class TurnDetector:
     """回合开始: 指令菜单里的「招式说明」按钮(查看状态 下方)一次模板匹配。

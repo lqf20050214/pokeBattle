@@ -91,7 +91,9 @@ class _Canvas(QWidget):
 
 class RoiEditor(QDialog):
     READ_KEYS = ("battle_start", "battle_text", "ability_left",
-                 "ability_right", "menu_command", "menu_status",
+                 "ability_right",
+                 "menu_command", "menu_command_2", "menu_command_3",
+                 "menu_status",
                  "foe_1", "foe_2", "self_1", "self_2",
                  "hp_foe_1", "hp_foe_2", "hp_self_1", "hp_self_2")
 
@@ -740,11 +742,13 @@ class RoiEditor(QDialog):
 
         frame = self.frame.copy()
         procs = self.procs
+        cmd_det = CommandDetector()
+        cmd_thr = float((procs.get("phase") or {}).get(
+            "command_min_score", 0.6))
         tpl_dets = {
-            "menu_command": (
-                CommandDetector(), "COMMAND",
-                float((procs.get("phase") or {}).get(
-                    "command_min_score", 0.6))),
+            "menu_command": (cmd_det, "COMMAND 1", cmd_thr),
+            "menu_command_2": (cmd_det, "COMMAND 2", cmd_thr),
+            "menu_command_3": (cmd_det, "COMMAND 3", cmd_thr),
             "menu_status": (
                 CommandDetector(rel_path=TurnDetector.REL_PATH), "招式说明",
                 float((procs.get("turn") or {}).get("min_score", 0.6))),

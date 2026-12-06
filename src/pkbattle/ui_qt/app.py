@@ -1406,12 +1406,12 @@ class App(QMainWindow):
         elif kind == "phase":
             ph = payload.get("phase")
             reason = payload.get("reason")
-            if ph == "BATTLE":
-                label = "对战"
-            elif reason == "command":
+            if ph == "PREP":
                 label = "准备·菜单"
+            elif reason == "switch":
+                label = "对战·换人菜单"
             else:
-                label = "准备·头像"
+                label = "对战"
             self.lbl_phase.setText("阶段: %s" % label)
         elif kind == "reset":
             self.lbl_mode.setText("对局: -")

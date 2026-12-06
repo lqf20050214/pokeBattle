@@ -14,7 +14,8 @@ import time
 from ..perception.ocr import OnnxRec
 from ..understanding.corrector import TextCorrector
 from .detectors import (AbilityDetector, BattleStartDetector, BattleTextDetector,
-                        HPDetector, PhaseDetector, TurnDetector)
+                        CommandTurnDetector, HPDetector, PhaseDetector,
+                        TurnDetector, is_self_faint_text, is_switch_back_text)
 from .session import BattleSession
 
 #: 「X倒下了」——掉血动画太快时靠它把最后一段血量补到 0%
@@ -41,10 +42,19 @@ class AnalysisWorker(threading.Thread):
         self._ability_det = AbilityDetector()
         self._phase_det = PhaseDetector()
         self._hp_det = HPDetector()
-        self._turn_det = TurnDetector()
-        self.phase = "PREP"         # PREP 准备阶段 | BATTLE 对战阶段(动画)
-        self.phase_reason = "avatars"   # avatars 头像 / command 菜单 / battle 对战
+        self._turn_det = TurnDetector()          # 旧: 招式说明按钮(trigger=button)
+        self._turn_cmd = CommandTurnDetector()   # 新: COMMAND 命中(trigger=command)
+        self.phase = "BATTLE"       # PREP 准备阶段 | BATTLE 对战阶段(动画)
+        self.phase_reason = "battle"   # command 菜单 / battle 动画 / switch 换人菜单
+        self.menu_open = False      # COMMAND 菜单(含特殊换人菜单)打开中
         self.turn = 0               # 第几回合
+        self._last_line_is_turn = False   # 上一条写入日志的是不是「第N回合」
+
+        # 我方换人技能(急速折返等)日志后的 COMMAND 菜单: 算动画, 不计回合
+        self._switch_pending = False
+        self._switch_special = False
+        self._switch_t0 = 0.0
+        self._switch_until = 0.0
         self._hit_streak = 0
         self._miss_streak = 0
         self._armed = True          # 允许触发新对局; 触发后置 False, 等文字消失再重新武装
@@ -118,6 +128,7 @@ class AnalysisWorker(threading.Thread):
             line = self._hp_det.zero(item["slot"])
             if not line:
                 return
+            self._last_line_is_turn = False
             self.session.add(line)
             self.emit("hp", {"slot": item["slot"], "label": item["label"],
                              "kind": item["kind"], "name": item["name"],
@@ -181,23 +192,24 @@ class AnalysisWorker(threading.Thread):
                 self._guard("phase", self._run_phase, frame, ph, ph_poll)
                 next_phase = time.perf_counter() + ph_poll / 1000.0
 
-            # ---- 进程6: 回合开始(动画结束后第一次看到「招式说明」) ----------
-            # 依赖进程4 的 phase: 只有它才能区分「对战动画」和「招式/换人子菜单」。
+            # ---- 进程6: 回合开始(旧按钮方案; trigger=command 时在 _run_phase 里) ----
             tn = procs.get("turn") or {}
             if self.state == "BATTLE" and tn.get("enabled", True) and now >= next_turn:
                 t_poll = max(20, int(tn.get("poll_ms", 200)))
                 self._guard("turn", self._run_turn, frame, tn, t_poll)
                 next_turn = time.perf_counter() + t_poll / 1000.0
 
-            in_battle = (self.state == "BATTLE"
-                         and (not ph.get("enabled", True) or self.phase == "BATTLE"))
+            # COMMAND 菜单打开(含特殊换人菜单) -> 文本/特性/血量都不识别:
+            # 菜单上文字太多, 会把招式名/说明/能力值读成战斗日志。
+            menu_open = bool(ph.get("enabled", True) and self.menu_open)
+            recognize = (self.state == "BATTLE") and not menu_open
 
             # ---- 进程5: 血量变化(只在对战阶段) -----------------------------
             # 放在文本/特性**之前**: 状态框只挂 0.5~2.7 秒(掉血动画一滚完就消失),
             # 而文本一次 OCR 就要 200~400ms。排在后面会被文本拖过头, 少读一两口
             # -> 提交出来的血量停在滚动中间(实测 32% -> 10% 而真正的结果是 1%)。
             hp = procs.get("hp") or {}
-            hp_on = in_battle and hp.get("enabled", True)
+            hp_on = recognize and hp.get("enabled", True)
             if hp_on and now >= next_hp:
                 hp_poll = max(20, int(hp.get("poll_ms", 30)))
                 self._guard("hp", self._run_hp, frame, hp, ph, hp_poll)
@@ -207,7 +219,7 @@ class AnalysisWorker(threading.Thread):
                 float(hp.get("priority_max_s", 1.5))))
 
             # ---- 进程2: 战斗文本(只在对战阶段) -----------------------------
-            if in_battle and not hp_busy and bt.get("enabled", True) and now >= next_text:
+            if recognize and not hp_busy and bt.get("enabled", True) and now >= next_text:
                 poll_ms = max(10, int(bt.get("poll_ms", 66)))
                 self._guard("battle_text", self._run_text, frame, bt, poll_ms)
                 # 从 OCR 结束之后开始算下一次轮询: OCR 本身要 200~400ms,
@@ -216,7 +228,7 @@ class AnalysisWorker(threading.Thread):
 
             # ---- 进程3: 特性发动(只在对战阶段) -----------------------------
             ab = procs.get("ability") or {}
-            if in_battle and not hp_busy and ab.get("enabled", False) and now >= next_ability:
+            if recognize and not hp_busy and ab.get("enabled", False) and now >= next_ability:
                 ab_poll = max(20, int(ab.get("poll_ms", 200)))
                 self._guard("ability", self._run_ability, frame, ab, ab_poll)
                 next_ability = time.perf_counter() + ab_poll / 1000.0
@@ -274,7 +286,9 @@ class AnalysisWorker(threading.Thread):
             return
         for text, conf in self._text_det.update(frame, rect, self.rec, cfg, poll_ms):
             text = self._fix(text)
+            self._note_switch_text(text)   # 我方急速折返等: 后续 COMMAND 算动画
             self._zero_on_faint(text)      # 先补归零行，再写倒下行
+            self._last_line_is_turn = False
             if self.session is not None:
                 self.session.add(text)
                 count = self.session.count
@@ -299,6 +313,7 @@ class AnalysisWorker(threading.Thread):
 
         for hit in self._ability_det.update(frame, rects, self.rec, cfg, poll_ms):
             line = self._fix("[特性/道具·%s] %s" % (hit["side"], hit["text"]))
+            self._last_line_is_turn = False
             if self.session is not None:
                 self.session.add(line)
                 count = self.session.count
@@ -309,61 +324,117 @@ class AnalysisWorker(threading.Thread):
 
     # ---- 进程4 -----------------------------------------------------------
     def _run_phase(self, frame, cfg, poll_ms):
-        """看 4 个状态框在不在 + 菜单里有没有 COMMAND, 决定「准备阶段 / 对战阶段」。"""
-        rects = {}
-        for key in ("foe_1", "foe_2", "self_1", "self_2"):
-            if not self.cfg.roi_configured(key):
-                continue
-            rect = self.cfg.roi_rect(key)
-            if rect:
-                rects[key] = (rect, "foe" if key.startswith("foe") else "self")
+        """三个 COMMAND 区域 -> 准备阶段/动画阶段; 换人菜单特殊态; 回合(COMMAND 触发)。"""
+        cmd_items = []
+        if cfg.get("command_enabled", True):
+            for key in PhaseDetector.COMMAND_KEYS:
+                if not self.cfg.roi_configured(key):
+                    continue
+                rect = self.cfg.roi_rect(key)
+                if rect:
+                    cmd_items.append((key, rect))
+        cmd_rects = [rect for _, rect in cmd_items]
 
-        # COMMAND 走模板匹配(几微秒), 不需要用户标定就能用; 框画错位置也只是匹配不上
-        cmd_rect = self.cfg.roi_rect("menu_command") if cfg.get("command_enabled", True) else None
+        procs = self.cfg.processes()
+        turn_cfg = procs.get("turn") or {}
+        switch_cfg = procs.get("switch_back") or {}
 
-        if not rects and not cmd_rect:
-            # 没标定状态框 -> 关掉阶段门控, 退回 v1 行为(否则永远停在「准备阶段」什么都不识别)
-            if self.phase != "BATTLE":
+        if not cmd_rects:
+            # 一个 COMMAND 区域都没标定 -> 关掉阶段门控(恒为动画), 文本/特性/血量照跑
+            self.menu_open = False
+            if self.phase != "BATTLE" or self.phase_reason != "battle":
                 self.phase, self.phase_reason = "BATTLE", "battle"
                 self._phase_det.reset()
-                self._phase_det.phase = "BATTLE"
-                self._phase_det.reason = "battle"
                 self.emit("phase", {"phase": "BATTLE", "reason": "battle", "count": 0})
             return
 
-        changed = self._phase_det.update(frame, rects, cfg, poll_ms, cmd_rect)
+        cmd = self._phase_det.match_commands(frame, cmd_rects, cfg)
+        now = time.perf_counter()
+        special = self._update_special(cmd[0], now, switch_cfg)
+
         prev = self.phase
+        changed = self._phase_det.update(cfg=cfg, poll_ms=poll_ms,
+                                         command_rects=cmd_rects,
+                                         special=special, cmd=cmd)
         self.phase = self._phase_det.phase
         self.phase_reason = self._phase_det.reason
+        self.menu_open = bool(self._phase_det.menu_open or special)
         if changed is not None:
             if self.phase != prev:
                 # 换阶段时把文本/特性检测器复位: 否则上个阶段残留的 pending 会串到这一阶段
                 self._text_det.reset()
                 self._ability_det.reset()
+            idx = self._phase_det.command_idx
+            cmd_key = cmd_items[idx][0] if 0 <= idx < len(cmd_items) else ""
             self.emit("phase", {"phase": self.phase, "reason": self.phase_reason,
-                                "count": self._phase_det.count,
-                                "command_score": round(self._phase_det.command_score, 3)})
+                                "count": 0,
+                                "command_score": round(self._phase_det.command_score, 3),
+                                "command_idx": idx,
+                                "command_key": cmd_key,
+                                "special": bool(special)})
 
-    # ---- 进程6 -----------------------------------------------------------
-    def _run_turn(self, frame, cfg, poll_ms):
-        """菜单里的「招式说明」按钮 -> 回合数。
+        # ---- 回合(trigger=command): 与 phase 共用同一次 COMMAND 结果 ------
+        if (turn_cfg.get("enabled", True)
+                and (turn_cfg.get("trigger") or "command") == "command"):
+            allow = True
+            if turn_cfg.get("block_consecutive", True):
+                allow = (self.turn <= 0) or (not self._last_line_is_turn)
+            n = self._turn_cmd.update(self.menu_open, special, turn_cfg,
+                                      poll_ms, allow=allow)
+            if n == 0:
+                self.emit("probe", "回合已跳过: 上一条日志就是回合行")
+            elif n is not None:
+                self._write_turn(n, self._phase_det.command_score)
 
-        只在 BATTLE 会话里跑; 依赖 phase 区分「对战动画」与「招式/换人子菜单」。
-        一个状态框/COMMAND 都没标定时直接不计数 —— 那种情况下阶段会被强行置成
-        BATTLE, 子菜单里按钮反复出现会把回合数刷多。
-        """
-        if not self.cfg.roi_configured("menu_status"):
-            return
-        if not any(self.cfg.roi_configured(k) for k in
-                   ("foe_1", "foe_2", "self_1", "self_2", "menu_command")):
-            return
-        rect = self.cfg.roi_rect("menu_status")
-        if not rect:
-            return
+    def _update_special(self, hit, now, cfg):
+        """我方换人技能日志后的 COMMAND 菜单 -> 动画阶段, 不计回合。"""
+        if not cfg.get("enabled", True):
+            self._switch_pending = False
+            self._switch_special = False
+            return False
+        window = float(cfg.get("window_s", 5.0))
+        hold = float(cfg.get("hold_s", 1.0))
+        timeout = float(cfg.get("timeout_s", 60.0))
 
-        n = self._turn_det.update(frame, rect, cfg, poll_ms, self.phase)
-        if n is None:
+        if self._switch_pending:
+            age = now - self._switch_t0
+            if age > timeout:
+                self._switch_pending = False
+            elif hit:
+                self._switch_pending = False
+                self._switch_special = True
+                self._switch_until = now + hold
+            elif age > window:
+                self._switch_pending = False
+
+        if self._switch_special:
+            age = now - self._switch_t0
+            if age > timeout:
+                self._switch_special = False
+            elif hit:
+                self._switch_until = now + hold
+            elif now > self._switch_until:
+                self._switch_special = False
+        return bool(self._switch_special)
+
+    def _note_switch_text(self, text):
+        """换人技能日志 & 换人完成「上吧！」-> 特殊菜单窗口。"""
+        t = str(text or "").strip()
+        if not t:
             return
+        if t.startswith("上吧"):
+            self._switch_pending = False
+            self._switch_special = False
+            return
+        sw = (self.cfg.processes().get("switch_back") or {})
+        faint = bool(sw.get("faint_enabled", True))
+        if (is_switch_back_text(t)
+                or (faint and is_self_faint_text(t))):
+            self._switch_pending = True
+            self._switch_special = False
+            self._switch_t0 = time.perf_counter()
+
+    def _write_turn(self, n, conf=1.0):
         self.turn = n
         line = "第%d回合" % n
         if self.session is not None:
@@ -371,9 +442,26 @@ class AnalysisWorker(threading.Thread):
             count = self.session.count
         else:
             count = 0
+        self._last_line_is_turn = True
         self.emit("turn", {"turn": n, "text": line,
-                           "conf": round(self._turn_det.score, 3),
-                           "count": count})
+                           "conf": round(float(conf), 3), "count": count})
+
+    # ---- 进程6(旧: 招式说明按钮, 默认停用) -------------------------------
+    def _run_turn(self, frame, cfg, poll_ms):
+        """trigger=button 时的旧方案; trigger=command 时由 _run_phase 统一处理。"""
+        if (cfg.get("trigger") or "command") != "button":
+            return
+        if not self.cfg.roi_configured("menu_status"):
+            return
+        if not any(self.cfg.roi_configured(k) for k in PhaseDetector.COMMAND_KEYS):
+            return
+        rect = self.cfg.roi_rect("menu_status")
+        if not rect:
+            return
+
+        n = self._turn_det.update(frame, rect, cfg, poll_ms, self.phase)
+        if n is not None:
+            self._write_turn(n, getattr(self._turn_det, "score", 1.0))
 
     # ---- 进程5 -----------------------------------------------------------
     def _run_hp(self, frame, cfg, phase_cfg, poll_ms):
@@ -390,6 +478,7 @@ class AnalysisWorker(threading.Thread):
 
         for hit in self._hp_det.update(frame, rects, self.rec, cfg, phase_cfg, poll_ms):
             hit["text"] = self._fix(hit["text"])
+            self._last_line_is_turn = False
             if self.session is not None:
                 self.session.add(hit["text"])
                 hit["count"] = self.session.count
@@ -418,11 +507,18 @@ class AnalysisWorker(threading.Thread):
         self._phase_det.reset()
         self._hp_det.reset()
         self._turn_det.reset()
+        self._turn_cmd.reset()
         self.turn = 0
-        self.phase = "PREP"
-        self.phase_reason = "avatars"
+        self._last_line_is_turn = False
+        self.phase = "BATTLE"
+        self.phase_reason = "battle"
+        self.menu_open = False
+        self._switch_pending = False
+        self._switch_special = False
+        self._switch_t0 = 0.0
+        self._switch_until = 0.0
         self.state = "BATTLE"
-        self.emit("phase", {"phase": "PREP", "reason": "avatars", "count": 0})
+        self.emit("phase", {"phase": "BATTLE", "reason": "battle", "count": 0})
         self._armed = False          # 等准备文字消失后才允许下一次触发
         self._miss_streak = 0
         self.emit("battle_start", {
@@ -461,8 +557,15 @@ class AnalysisWorker(threading.Thread):
                 self._phase_det.reset()
                 self._hp_det.reset()
                 self._turn_det.reset()
+                self._turn_cmd.reset()
                 self.turn = 0
-                self.phase = "PREP"
-                self.phase_reason = "avatars"
+                self._last_line_is_turn = False
+                self.phase = "BATTLE"
+                self.phase_reason = "battle"
+                self.menu_open = False
+                self._switch_pending = False
+                self._switch_special = False
+                self._switch_t0 = 0.0
+                self._switch_until = 0.0
                 self.state = "WAIT_START"
                 self.emit("reset", {})
